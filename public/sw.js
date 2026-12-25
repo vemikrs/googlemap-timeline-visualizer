@@ -3,10 +3,9 @@
  * タイルをキャッシュして2回目以降の再生を高速化
  */
 
-const CACHE_NAME = 'tile-cache-v1';
+const CACHE_NAME = 'tile-cache-v2';
 const MAX_CACHE_ITEMS = 500;
 const TILE_PATTERNS = [
-  /basemaps\.cartocdn\.com/,
   /server\.arcgisonline\.com/
 ];
 

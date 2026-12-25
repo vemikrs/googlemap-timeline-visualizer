@@ -7,16 +7,47 @@ import type { MapTheme } from '../types';
 export const getTileLayerUrl = (theme: MapTheme): string => {
   switch (theme) {
     case 'dark':
-      // CartoDB Dark Matter - minimal labels, dark theme
-      return 'https://{s}.basemaps.cartocdn.com/dark_all/{z}/{x}/{y}{r}.png';
+      // ArcGIS Dark Gray Canvas - minimal, dark theme
+      return 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Base/MapServer/tile/{z}/{y}/{x}';
     case 'satellite':
       // ArcGIS satellite imagery (minimal labels)
       return 'https://server.arcgisonline.com/ArcGIS/rest/services/World_Imagery/MapServer/tile/{z}/{y}/{x}';
     case 'light':
     default:
-      // CartoDB Positron - clean, minimal, light gray design
-      return 'https://{s}.basemaps.cartocdn.com/light_all/{z}/{x}/{y}{r}.png';
+      // ArcGIS Light Gray Canvas - clean, minimal, light gray design
+      return 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}';
   }
+};
+
+/**
+ * Get optional label reference tile layer URL for the theme
+ */
+export const getTileReferenceLayerUrl = (theme: MapTheme): string | null => {
+  switch (theme) {
+    case 'dark':
+      return 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Dark_Gray_Reference/MapServer/tile/{z}/{y}/{x}';
+    case 'light':
+      return 'https://server.arcgisonline.com/ArcGIS/rest/services/Canvas/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}';
+    case 'satellite':
+    default:
+      return null;
+  }
+};
+
+/**
+ * Get maximum native zoom level supported by the tile service
+ */
+export const getTileLayerMaxNativeZoom = (theme: MapTheme): number => {
+  return theme === 'satellite' ? 18 : 16;
+};
+
+/**
+ * Get tile layer attribution HTML based on theme
+ */
+export const getTileLayerAttribution = (theme: MapTheme): string => {
+  return theme === 'satellite'
+    ? '&copy; Esri'
+    : '&copy; Esri, &copy; OpenStreetMap contributors';
 };
 
 /**
@@ -94,8 +125,9 @@ export const preloadTilesAround = (
   radius: number = 2
 ): void => {
   const baseUrl = getTileLayerUrl(theme);
-  const { x: centerX, y: centerY } = latLngToTile(lat, lng, zoom);
-  const maxTile = Math.pow(2, zoom) - 1;
+  const clampedZoom = Math.min(zoom, getTileLayerMaxNativeZoom(theme));
+  const { x: centerX, y: centerY } = latLngToTile(lat, lng, clampedZoom);
+  const maxTile = Math.pow(2, clampedZoom) - 1;
   
   for (let dx = -radius; dx <= radius; dx++) {
     for (let dy = -radius; dy <= radius; dy++) {
@@ -106,7 +138,7 @@ export const preloadTilesAround = (
       const s = subdomains[(x + y) % 3];
       const url = baseUrl
         .replace('{s}', s)
-        .replace('{z}', zoom.toString())
+        .replace('{z}', clampedZoom.toString())
         .replace('{x}', x.toString())
         .replace('{y}', y.toString())
         .replace('{r}', '');

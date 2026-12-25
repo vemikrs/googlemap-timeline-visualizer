@@ -1,7 +1,7 @@
 import React, { useEffect, useRef } from 'react';
 import type { Map as LeafletMap, Marker, Polyline, LatLngBounds } from 'leaflet';
 import type { Point, MapTheme } from '../types';
-import { getTileLayerUrl } from '../utils/mapHelpers';
+import { getTileLayerUrl, getTileLayerMaxNativeZoom } from '../utils/mapHelpers';
 
 interface MiniMapProps {
   points: Point[];
@@ -44,6 +44,7 @@ const MiniMap: React.FC<MiniMapProps> = ({
     // タイルレイヤー追加
     const url = getTileLayerUrl(mapTheme);
     L.tileLayer(url, {
+      maxNativeZoom: getTileLayerMaxNativeZoom(mapTheme),
       crossOrigin: 'anonymous',
     }).addTo(miniMapInstance.current);
 
@@ -75,6 +76,7 @@ const MiniMap: React.FC<MiniMapProps> = ({
     
     const url = getTileLayerUrl(mapTheme);
     L.tileLayer(url, {
+      maxNativeZoom: getTileLayerMaxNativeZoom(mapTheme),
       crossOrigin: 'anonymous',
     }).addTo(miniMapInstance.current);
   }, [mapTheme]);
