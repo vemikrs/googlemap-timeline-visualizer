@@ -97,7 +97,10 @@ export const processData = async (
       // Object.valuesを使わずキー走査でメモリ節約（GC負荷軽減）
       const keys = Object.keys(node);
       for (let i = keys.length - 1; i >= 0; i--) {
-        const val = node[keys[i]];
+        const key = keys[i];
+        const val = node[key];
+        // timelinePath は getPointsFromObject でオフセット時刻を適用済み
+        if (key === 'timelinePath' && Array.isArray(val)) continue;
         // 配列またはオブジェクトのみ探索対象にする
         if (val && typeof val === 'object') {
           stack.push({ node: val, parentTime: nextContextTime });
