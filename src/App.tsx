@@ -3,7 +3,16 @@ import type { Map as LeafletMap, Polyline, Marker, LatLngBounds } from 'leaflet'
 import type { Point, MapTheme, PrivacyLevelId, RegionPresetId, TimelineStats } from './types';
 import { obfuscatePoints, PRIVACY_LEVELS, REGION_PRESETS } from './types';
 import { processData } from './utils/dataProcessor';
-import { loadLeaflet, getTileLayerUrl, preloadTilesForPoints, calculateDistance, getPanThreshold } from './utils/mapHelpers';
+import {
+  loadLeaflet,
+  getTileLayerUrl,
+  getTileReferenceLayerUrl,
+  getTileLayerMaxNativeZoom,
+  getTileLayerAttribution,
+  preloadTilesForPoints,
+  calculateDistance,
+  getPanThreshold,
+} from './utils/mapHelpers';
 import { calculateStats } from './utils/statsCalculator';
 import SettingsModal from './components/SettingsModal';
 import YearFilterModal from './components/YearFilterModal';
@@ -174,10 +183,20 @@ const App: React.FC = () => {
     });
     
     const url = getTileLayerUrl(mapTheme);
+    const maxNativeZoom = getTileLayerMaxNativeZoom(mapTheme);
     L.tileLayer(url, { 
-      attribution: '&copy; OpenStreetMap',
+      attribution: getTileLayerAttribution(mapTheme),
+      maxNativeZoom,
       crossOrigin: 'anonymous'  // CORS対応：録画機能で必要
     }).addTo(mapInstance.current);
+
+    const referenceUrl = getTileReferenceLayerUrl(mapTheme);
+    if (referenceUrl) {
+      L.tileLayer(referenceUrl, {
+        maxNativeZoom,
+        crossOrigin: 'anonymous'
+      }).addTo(mapInstance.current);
+    }
   };
 
   useEffect(() => {
