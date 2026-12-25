@@ -47,7 +47,7 @@ export const getTileLayerMaxNativeZoom = (theme: MapTheme): number => {
 export const getTileLayerAttribution = (theme: MapTheme): string => {
   return theme === 'satellite'
     ? '&copy; Esri'
-    : '&copy; Esri, &copy; OpenStreetMap contributors';
+    : 'Esri, HERE, Garmin, &copy; OpenStreetMap contributors, and the GIS user community';
 };
 
 /**
