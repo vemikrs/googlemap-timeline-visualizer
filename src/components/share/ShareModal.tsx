@@ -18,7 +18,7 @@ import {
   generateShareUrl,
 } from '../../utils/socialShare';
 import { generateShareText } from '../../utils/statsCalculator';
-import { obfuscatePoints, PRIVACY_LEVELS, getPrivacyLevelById } from '../../utils/privacyObfuscator';
+import { obfuscatePointsByLevel, PRIVACY_LEVELS, getPrivacyLevelById } from '../../utils/privacyObfuscator';
 
 interface ShareModalProps {
   isOpen: boolean;
@@ -55,8 +55,6 @@ const ShareModal: React.FC<ShareModalProps> = ({
   );
   const [acknowledgedPrivacy, setAcknowledgedPrivacy] = useState(false);
   const [showTextEditor, setShowTextEditor] = useState(false);
-  const useMapCapture = true;
-
   const currentSharePrivacy = getPrivacyLevelById(sharePrivacyLevel);
   const isPrivacyApplied = sharePrivacyLevel !== 'none';
 
@@ -82,38 +80,22 @@ const ShareModal: React.FC<ShareModalProps> = ({
     setShareImage(null);
     
     try {
-      let blob: Blob;
-      
-      if (useMapCapture && mapContainerRef?.current) {
-        try {
-          blob = await captureMapForShare({
+      const generateRouteImage = () => generateShareImage({
+        points: obfuscatePointsByLevel(points, sharePrivacyLevel),
+        stats,
+        yearRange,
+        mapTheme,
+        privacyLevel: sharePrivacyLevel,
+      });
+
+      const blob = sharePrivacyLevel === 'none' && mapContainerRef?.current
+        ? await captureMapForShare({
             mapContainer: mapContainerRef.current,
             stats,
             yearRange,
             isDarkTheme: mapTheme === 'dark' || mapTheme === 'satellite',
-          });
-        } catch {
-          const privacyData = getPrivacyLevelById(sharePrivacyLevel);
-          const obfuscatedPoints = obfuscatePoints(points, privacyData?.gridSize ?? 0);
-          blob = await generateShareImage({
-            points: obfuscatedPoints,
-            stats,
-            yearRange,
-            mapTheme,
-            privacyLevel: sharePrivacyLevel,
-          });
-        }
-      } else {
-        const privacyData = getPrivacyLevelById(sharePrivacyLevel);
-        const obfuscatedPoints = obfuscatePoints(points, privacyData?.gridSize ?? 0);
-        blob = await generateShareImage({
-          points: obfuscatedPoints,
-          stats,
-          yearRange,
-          mapTheme,
-          privacyLevel: sharePrivacyLevel,
-        });
-      }
+          }).catch(generateRouteImage)
+        : await generateRouteImage();
       
       setShareImage(blob);
       setShareImageUrl(URL.createObjectURL(blob));
@@ -122,7 +104,7 @@ const ShareModal: React.FC<ShareModalProps> = ({
     } finally {
       setIsGenerating(false);
     }
-  }, [isOpen, points, stats, yearRange, mapTheme, sharePrivacyLevel, useMapCapture, mapContainerRef]);
+  }, [isOpen, points, stats, yearRange, mapTheme, sharePrivacyLevel, mapContainerRef]);
 
   useEffect(() => {
     if (isOpen && points.length > 0) {
@@ -298,7 +280,14 @@ const ShareModal: React.FC<ShareModalProps> = ({
                 {PRIVACY_LEVELS.map((level) => (
                   <button
                     key={level.id}
-                    onClick={() => setSharePrivacyLevel(level.id as PrivacyLevelId)}
+                    disabled={isGenerating}
+                    onClick={() => {
+                      if (level.id === sharePrivacyLevel) return;
+                      setIsGenerating(true);
+                      setShareImage(null);
+                      setShareImageUrl(null);
+                      setSharePrivacyLevel(level.id);
+                    }}
                     className={`py-1.5 rounded-lg text-[10px] font-bold transition-all ${
                       sharePrivacyLevel === level.id
                         ? level.id === 'none' 
