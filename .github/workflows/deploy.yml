@@ -19,11 +19,17 @@ concurrency:
 
 jobs:
   build:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+      statuses: read
     runs-on: ubuntu-latest
     timeout-minutes: 10
     outputs:
       indexnow_notify: ${{ steps.indexnow.outputs.notify }}
       indexnow_fingerprint: ${{ steps.indexnow.outputs.fingerprint }}
+      indexnow_generation: ${{ steps.indexnow.outputs.generation }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -75,6 +81,8 @@ jobs:
       - name: Prepare IndexNow notification
         id: indexnow
         continue-on-error: true
+        env:
+          INDEXNOW_GITHUB_TOKEN: ${{ github.token }}
         run: node scripts/indexnow.mjs prepare
 
       - name: Setup Pages
@@ -86,6 +94,11 @@ jobs:
           path: ./dist
 
   deploy:
+    permissions:
+      contents: read
+      pages: write
+      id-token: write
+      statuses: write
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url || steps.deployment_retry_1.outputs.page_url || steps.deployment_retry_2.outputs.page_url }}
@@ -129,6 +142,7 @@ jobs:
         uses: actions/checkout@v7
         with:
           persist-credentials: false
+          fetch-depth: 0
 
       - name: Notify IndexNow after successful production deployment
         if: >-
@@ -139,4 +153,6 @@ jobs:
         continue-on-error: true
         env:
           INDEXNOW_FINGERPRINT: ${{ needs.build.outputs.indexnow_fingerprint }}
-        run: node scripts/indexnow.mjs submit "$INDEXNOW_FINGERPRINT"
+          INDEXNOW_GENERATION: ${{ needs.build.outputs.indexnow_generation }}
+          INDEXNOW_GITHUB_TOKEN: ${{ github.token }}
+        run: node scripts/indexnow.mjs submit "$INDEXNOW_FINGERPRINT" "$INDEXNOW_GENERATION"

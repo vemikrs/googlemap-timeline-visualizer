@@ -11,10 +11,14 @@ import { setTimeout as delay } from 'node:timers/promises';
 
 export const HOST = 'gmap-tlvr.vemi.jp';
 export const KEY = 'bd4f5376920e9370a2e9d5b56745d1f8';
-export const MARKER = 'indexnow-content-sha256.txt';
+export const MARKER = 'indexnow-content.json';
+export const RECEIPT_CONTEXT = 'indexnow/accepted';
+const GITHUB_API = 'https://api.github.com/repos/vemikrs/googlemap-timeline-visualizer';
 const ROOT = 'https://' + HOST + '/';
 const KEY_LOCATION = ROOT + KEY + '.txt';
 const FINGERPRINT_PATTERN = /^[a-f0-9]{64}$/;
+const SHA_PATTERN = /^[a-f0-9]{40}$/;
+const isState = value => value && FINGERPRINT_PATTERN.test(value.fingerprint) && SHA_PATTERN.test(value.generation);
 
 export function isContentPath(path) {
   if (path === 'public/' + KEY + '.txt') return false;
@@ -38,10 +42,20 @@ export function computeFingerprint(entries) {
   return hash.digest('hex');
 }
 
-function sourceFingerprint() {
-  const files = execFileSync('git', ['ls-files', '-z'], {encoding:'utf8'}).split('\0')
-    .filter(isContentPath);
-  return computeFingerprint(files.map(path => ({path, bytes:readFileSync(path)})));
+function sourceFingerprint(commit) {
+  const args = commit ? ['ls-tree','-r','--name-only','-z',commit] : ['ls-files','-z'];
+  const files = execFileSync('git',args,{encoding:'utf8'}).split('\0').filter(isContentPath);
+  return computeFingerprint(files.map(path => ({
+    path, bytes:commit ? execFileSync('git',['show',commit+':'+path],{maxBuffer:32*1024*1024}) : readFileSync(path)
+  })));
+}
+
+function validateGeneration(state) {
+  if (!isState(state)) throw Error('Invalid deployment generation');
+  // Never trust an arbitrary commit from a public HTTP response. The generation
+  // must be a commit in our checked-out deployment history with the same source.
+  execFileSync('git',['merge-base','--is-ancestor',state.generation,'HEAD']);
+  if (sourceFingerprint(state.generation)!==state.fingerprint) throw Error('Generation/source fingerprint mismatch');
 }
 
 function readOptions() {
@@ -53,14 +67,47 @@ async function readMarker(fetchImpl) {
   const res = await fetchImpl(markerURL, readOptions());
   if (res.status === 404) return null;
   if (!res.ok) throw Error('Published fingerprint HTTP ' + res.status);
-  const value = (await res.text()).trim();
-  if (!FINGERPRINT_PATTERN.test(value)) throw Error('Invalid published fingerprint');
-  return value;
+  const value = await res.json();
+  if (!isState(value)) throw Error('Invalid published fingerprint');
+  return {fingerprint:value.fingerprint,generation:value.generation};
 }
 
-export async function notificationNeeded(fingerprint, fetchImpl = fetch) {
-  if (!FINGERPRINT_PATTERN.test(fingerprint)) throw Error('Invalid candidate fingerprint');
-  return (await readMarker(fetchImpl)) !== fingerprint;
+function githubHeaders(token) {
+  if (!token) throw Error('Missing scoped GitHub token for IndexNow receipt');
+  return {authorization:'Bearer '+token,accept:'application/vnd.github+json',
+    'content-type':'application/json','x-github-api-version':'2022-11-28'};
+}
+
+async function hasReceipt(generation, token, fetchImpl) {
+  if (!SHA_PATTERN.test(generation)) throw Error('Invalid receipt generation');
+  const res = await fetchImpl(GITHUB_API+'/commits/'+generation+'/status',{
+    ...readOptions(), headers:githubHeaders(token)
+  });
+  if (!res.ok) throw Error('IndexNow receipt read HTTP '+res.status);
+  const value = await res.json();
+  if (!Array.isArray(value.statuses)) throw Error('Invalid IndexNow receipt response');
+  return value.statuses.some(status => status.context === RECEIPT_CONTEXT &&
+    status.state === 'success' && /^IndexNow accepted HTTP (200|202)$/.test(status.description));
+}
+
+export async function recordAcceptance(generation, status, token, fetchImpl = fetch) {
+  if (!SHA_PATTERN.test(generation) || ![200,202].includes(status)) throw Error('Invalid receipt generation/status');
+  const res = await fetchImpl(GITHUB_API+'/statuses/'+generation,{
+    ...readOptions(), method:'POST', headers:githubHeaders(token),
+    body:JSON.stringify({state:'success',context:RECEIPT_CONTEXT,description:'IndexNow accepted HTTP '+status}),
+  });
+  if (res.status!==201) throw Error('IndexNow accepted but receipt write HTTP '+res.status);
+  const value = await res.json();
+  if (value.state!=='success' || value.context!==RECEIPT_CONTEXT) throw Error('IndexNow acceptance receipt not confirmed');
+}
+
+export async function planNotification(fingerprint, commit, {fetchImpl=fetch, token, validateGeneration:verify=validateGeneration}={}) {
+  const candidate = {fingerprint,generation:commit};
+  if (!isState(candidate)) throw Error('Invalid candidate fingerprint/generation');
+  const previous = await readMarker(fetchImpl);
+  if (previous?.fingerprint !== fingerprint) return {...candidate,notify:true};
+  await verify(previous);
+  return {...previous,notify:!(await hasReceipt(previous.generation,token,fetchImpl))};
 }
 
 function attrs(tag) {
@@ -77,7 +124,15 @@ function disallowsIndex(value) {
 
 async function verifyPublicPage(fetchImpl) {
   const key = await fetchImpl(KEY_LOCATION, readOptions());
-  if (!key.ok || (await key.text()).trim() !== KEY) throw Error('IndexNow key file not published or does not match');
+  if (!key.ok || !/^text\/plain(?:;|$)/i.test(key.headers.get('content-type')||'') || (await key.text()).trim() !== KEY) throw Error('IndexNow key file not published or does not match');
+
+  const robotsFile = await fetchImpl(ROOT+'robots.txt',readOptions());
+  if (!robotsFile.ok || !/^text\/plain(?:;|$)/i.test(robotsFile.headers.get('content-type')||'')) throw Error('robots.txt unavailable');
+  const robotsText = (await robotsFile.text()).split(/\r?\n/).map(line=>line.split('#')[0].trim());
+  if (!robotsText.some(line=>/^User-agent\s*:/i.test(line)) ||
+      robotsText.some(line=>/^Disallow\s*:\s*(?:\/\**|\*+)\$?\s*$/i.test(line))) {
+    throw Error('robots.txt does not permit the homepage');
+  }
 
   const sitemap = await fetchImpl(ROOT + 'sitemap.xml', readOptions());
   if (!sitemap.ok) throw Error('Sitemap HTTP ' + sitemap.status);
@@ -99,13 +154,14 @@ async function verifyPublicPage(fetchImpl) {
   if (robots.some(a=>disallowsIndex(a.content || ''))) throw Error('Homepage meta robots noindex');
 }
 
-export async function submitIndexNow(fingerprint, {fetchImpl=fetch, attempts=6, sleep=delay}={}) {
-  if (!FINGERPRINT_PATTERN.test(fingerprint)) throw Error('Invalid candidate fingerprint');
+export async function submitIndexNow(state, {fetchImpl=fetch, attempts=6, sleep=delay}={}) {
+  if (!isState(state)) throw Error('Invalid candidate fingerprint/generation');
   let visible = false;
   let markerError;
   for (let i=0; i<attempts; i++) {
     try {
-      if (await readMarker(fetchImpl) === fingerprint) {
+      const published=await readMarker(fetchImpl);
+      if (published?.fingerprint===state.fingerprint && published.generation===state.generation) {
         visible = true;
         break;
       }
@@ -125,20 +181,39 @@ export async function submitIndexNow(fingerprint, {fetchImpl=fetch, attempts=6, 
   return res.status;
 }
 
+export async function notifyAndRecord(state, token, {fetchImpl=fetch,...options}={}) {
+  // The only credential-bearing requests are to the exact fixed GitHub API.
+  if (!token) throw Error('Missing scoped GitHub token for IndexNow receipt');
+  const status = await submitIndexNow(state,{fetchImpl,...options});
+  console.log('IndexNow accepted '+ROOT+' (HTTP '+status+(status===202 ? ', key verification pending' : '')+')');
+  await recordAcceptance(state.generation,status,token,fetchImpl);
+  console.log('IndexNow acceptance receipt recorded for '+state.generation);
+  return status;
+}
+
 async function main() {
-  const [command, fingerprint] = process.argv.slice(2);
+  const [command, fingerprint, generation] = process.argv.slice(2);
+  const token=process.env.INDEXNOW_GITHUB_TOKEN;
   if (command === 'prepare') {
-    const current = sourceFingerprint();
+    const current=sourceFingerprint();
+    const commit=execFileSync('git',['rev-parse','HEAD'],{encoding:'utf8'}).trim();
     if (readFileSync('dist/'+KEY+'.txt','utf8').trim() !== KEY) throw Error('Build is missing the IndexNow key');
-    const changed = await notificationNeeded(current);
-    writeFileSync('dist/'+MARKER, current+'\n');
-    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT, 'fingerprint='+current+'\nnotify='+changed+'\n');
-    console.log(changed ? 'IndexNow: new public content; notify after deployment' : 'IndexNow: unchanged public content; skip');
+    const plan=await planNotification(current,commit,{token});
+    const marker={fingerprint:plan.fingerprint,generation:plan.generation};
+    writeFileSync('dist/'+MARKER,JSON.stringify(marker)+'\n');
+    if (process.env.GITHUB_OUTPUT) appendFileSync(process.env.GITHUB_OUTPUT,
+      'fingerprint='+plan.fingerprint+'\ngeneration='+plan.generation+'\nnotify='+plan.notify+'\n');
+    console.log(plan.notify ? 'IndexNow: no acceptance receipt for public content; notify after deployment' : 'IndexNow: unchanged public content already accepted; skip');
   } else if (command === 'submit') {
-    const status = await submitIndexNow(fingerprint);
-    console.log('IndexNow accepted '+ROOT+' (HTTP '+status+(status === 202 ? ', key verification pending' : '')+')');
+    const state={fingerprint,generation};
+    validateGeneration(state);
+    if (await hasReceipt(generation,token,fetch)) {
+      console.log('IndexNow: generation already accepted; skip');
+      return;
+    }
+    await notifyAndRecord(state,token);
   } else {
-    throw Error('Usage: node scripts/indexnow.mjs prepare | submit <fingerprint>');
+    throw Error('Usage: node scripts/indexnow.mjs prepare | submit <fingerprint> <generation>');
   }
 }
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
