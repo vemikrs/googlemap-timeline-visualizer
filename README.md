@@ -69,6 +69,14 @@ pnpm build
 
 ビルドされたファイルは `dist/` ディレクトリに出力されます。
 
+### IndexNow
+
+本番 GitHub Pages のデプロイ成功後、公開コンテンツのソース・依存関係の指紋が変わった場合のみ
+`https://gmap-tlvr.vemi.jp/` を IndexNow に通知します。初回は公開済み指紋がないため1回通知します。
+公開検証キー、sitemap、canonical、noindex の有無を確認してから送信し、
+利用者の位置情報や他のURLは送信しません。通知失敗はデプロイを取り消さず、Actionsログに記録します。
+失敗時の再送は公開指紋を確認したうえで `node scripts/indexnow.mjs submit <公開指紋>` で行えます。
+
 ## 🛠️ 技術スタック
 
 | カテゴリ | 技術 |

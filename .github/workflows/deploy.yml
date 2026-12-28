@@ -21,6 +21,9 @@ jobs:
   build:
     runs-on: ubuntu-latest
     timeout-minutes: 10
+    outputs:
+      indexnow_notify: ${{ steps.indexnow.outputs.notify }}
+      indexnow_fingerprint: ${{ steps.indexnow.outputs.fingerprint }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -69,6 +72,11 @@ jobs:
       - name: Build
         run: pnpm build
 
+      - name: Prepare IndexNow notification
+        id: indexnow
+        continue-on-error: true
+        run: node scripts/indexnow.mjs prepare
+
       - name: Setup Pages
         uses: actions/configure-pages@v6
 
@@ -111,3 +119,24 @@ jobs:
         id: deployment_retry_2
         if: steps.deployment.outcome == 'failure' && steps.deployment_retry_1.outcome == 'failure'
         uses: actions/deploy-pages@v5
+
+      - name: Checkout IndexNow script
+        if: >-
+          ${{ needs.build.outputs.indexnow_notify == 'true' &&
+              (steps.deployment.outcome == 'success' ||
+               steps.deployment_retry_1.outcome == 'success' ||
+               steps.deployment_retry_2.outcome == 'success') }}
+        uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - name: Notify IndexNow after successful production deployment
+        if: >-
+          ${{ needs.build.outputs.indexnow_notify == 'true' &&
+              (steps.deployment.outcome == 'success' ||
+               steps.deployment_retry_1.outcome == 'success' ||
+               steps.deployment_retry_2.outcome == 'success') }}
+        continue-on-error: true
+        env:
+          INDEXNOW_FINGERPRINT: ${{ needs.build.outputs.indexnow_fingerprint }}
+        run: node scripts/indexnow.mjs submit "$INDEXNOW_FINGERPRINT"
